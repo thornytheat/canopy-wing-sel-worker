@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
+import sqlite3
 import tempfile
 import unittest
 
-from canopy_wing_sel.rigging_store.contracts import OptimisticLockConflict
+from canopy_wing_sel.rigging_store.contracts import OptimisticLockConflict, StaleBatchPayloadConflict
 from canopy_wing_sel.rigging_store.service import RiggingLedgerStore
 
 
@@ -100,7 +102,7 @@ class TestRiggingStore(unittest.TestCase):
             self.assertTrue(replayed2)
             self.assertTrue(resp2["idempotent_replay"])
 
-            with self.assertRaises(OptimisticLockConflict):
+            with self.assertRaises(StaleBatchPayloadConflict) as ctx:
                 store.commit_batch_receipt(
                     batch_id="batch-idemp-1",
                     payload_digest="sha-DIFFERENT",
@@ -110,8 +112,54 @@ class TestRiggingStore(unittest.TestCase):
                     pre_checkpoint_id=ckpt.checkpoint_id,
                     post_checkpoint_id=ckpt.checkpoint_id,
                 )
+            self.assertEqual(ctx.exception.batch_id, "batch-idemp-1")
+            self.assertEqual(ctx.exception.stored_digest, "sha-aaa")
+            self.assertEqual(ctx.exception.incoming_digest, "sha-DIFFERENT")
+            self.assertIsInstance(ctx.exception, OptimisticLockConflict)
         finally:
             store.close()
+
+    def test_receipt_persists_canonical_input_for_audit_recompute(self) -> None:
+        store = RiggingLedgerStore(":memory:")
+        try:
+            ckpt = store.get_latest_checkpoint()
+            snapshot = {"records": [{"sortie_id": "S-1", "sensor_fault": True}], "microbatch_size": 4}
+            store.commit_batch_receipt(
+                batch_id="batch-audit", payload_digest="dig-audit", rule_gen=ckpt.rule_gen,
+                response_payload={"batch_id": "batch-audit", "ranked_candidates": []},
+                shard_ids=["SHARD-A"], pre_checkpoint_id=ckpt.checkpoint_id,
+                post_checkpoint_id=ckpt.checkpoint_id, canonical_input=snapshot,
+            )
+            receipts = store.list_receipts()
+            self.assertEqual(len(receipts), 1)
+            self.assertEqual(receipts[0].batch_id, "batch-audit")
+            self.assertEqual(json.loads(receipts[0].canonical_input_json), snapshot)
+        finally:
+            store.close()
+
+    def test_legacy_schema_migrates_canonical_input_column(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_file = Path(tmpdir) / "legacy.sqlite3"
+            # Build a legacy database lacking the canonical_input_json column.
+            conn = sqlite3.connect(db_file)
+            conn.execute(
+                "CREATE TABLE batch_receipts (batch_id TEXT PRIMARY KEY, payload_digest TEXT NOT NULL, "
+                "rule_gen TEXT NOT NULL, checkpoint_id INTEGER NOT NULL, response_json TEXT NOT NULL, "
+                "committed_at INTEGER NOT NULL)"
+            )
+            conn.execute(
+                "INSERT INTO batch_receipts VALUES ('legacy-1', 'd', 'r1', 1, '{}', 0)"
+            )
+            conn.commit()
+            conn.close()
+
+            store = RiggingLedgerStore(db_file)
+            try:
+                receipt = store.lookup_receipt("legacy-1")
+                self.assertIsNotNone(receipt)
+                self.assertEqual(receipt.canonical_input_json, "{}")
+            finally:
+                store.close()
 
     def test_late_airspace_shard_retraction_restores_checkpoint(self) -> None:
         store = RiggingLedgerStore(":memory:")

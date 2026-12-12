@@ -73,6 +73,15 @@
 ```
 响应体返回 `batch_id`、`idempotent_replay`、`rule_gen`、`window_clipped_count`、`padding_dropped_count`、`aggregate`、`fence_summary`、`ranked_candidates` 与 `checkpoint_version`。重复提交相同 `batch_id` 与负载摘要时直接命中幂等回执，不重复累加权重。
 
+幂等摘要（`payload_digest`）覆盖每条记录的全部决策相关字段（含 `sensor_fault`、`jumper_tier`、`jump_count`、风场与几何字段），并在哈希前按规范键 `(dropzone_code, canopy_sku, sortie_id, slot_seq)` 排序，因此**与到达顺序无关**：
+
+- 同一批记录乱序重传 → 摘要不变，命中同一回执，返回与整批完全一致的得分与名次，不重复入账；
+- 仅修改 `sensor_fault` 或伞员资质等任意决策字段后沿用原 `batch_id` 重传 → 摘要变化，返回 `409 Conflict`（`optimistic_lock_conflict`，异常类型 `StaleBatchPayloadConflict`），旧回执保留备查、拒绝重新入账；
+- 每个响应额外给出 `receipt_rule_gen`、`active_rule_gen`、`receipt_current`、`usable_as_current_release` 与 `current_top_sku`，判明该回执能否作为现行放行结论。
+
+### `GET /dropzone/receipts/{batch_id}?compare_rule_gen=...`
+返回历史回执的审计视图：持久化摘要、回执所属规则代次、当前激活规则代次、`usable_as_current_release` 判定、存储的旧榜 `stored_leaderboard`，以及 `leaderboard_diff`。换版后默认用当前激活规则对同一批保存的规范输入做**只读重算**（独立临时 ranker，不写账本、不重复入账、不改变已提交权重），逐 SKU 交代两榜的名次差 `rank_delta`、得分差 `score_delta`、放行状态变化与首选是否变更。不存在的 `batch_id` 返回 `404 Not Found`。旧规则榜始终保留可审计，但 `usable_as_current_release=false`，不得当作现行结论。
+
 ### `GET /dropzone/rigging`
 返回当前安全规则列表、激活权重检查点、已提交批次数量及活跃/已撤回空域分片账本。
 
@@ -85,8 +94,8 @@
 ## 3. CLI 子命令契约
 
 - `python3 -m canopy_wing_sel demo`：运行多空域演示批次并打印 JSON 精排与围栏摘要。
-- `python3 -m canopy_wing_sel bench --loads 600 --batch-size 40`：执行 `O(N)` 吞吐与 `tracemalloc` 内存基准，输出包含 `records_processed`、`elapsed_sec`、`throughput_rps`、`p95_ms`、`peak_kb` 的 JSON。
-- `python3 -m canopy_wing_sel fault-replay`：执行五态等价对拍（单条/微批/全批/乱序/分片）、大偏移抵消验证、尖峰隔离与长尾保留验证、换版清零及迟到分片撤回回演，全部通过退出码为 `0`。
+- `python3 -m canopy_wing_sel bench --loads 600 --batch-size 40`：执行 `O(N)` 吞吐与 `tracemalloc` 内存基准，输出包含 `records_processed`、`elapsed_sec`、`throughput_rps`、`p95_ms`、`peak_kb` 以及硬门禁 `p95_limit_ms=50.0`、`peak_limit_kb=1024.0` 与布尔 `sla_passed` 的 JSON。600 架次要求 P95 ≤ 50ms、峰值内存 ≤ 1MiB。
+- `python3 -m canopy_wing_sel fault-replay`：执行五态等价对拍（单条/微批/全批/乱序/分片）、大偏移抵消验证、尖峰隔离与长尾保留验证、换版清零及迟到分片撤回回演，并内嵌 600 架次 P95/内存 SLA 核验，全部通过（含 `benchmark_sla.sla_passed=true`）退出码为 `0`。
 - `python3 -m canopy_wing_sel serve --host 0.0.0.0 --port 8080 --db ./rigging.sqlite3`：启动 `ThreadingHTTPServer`。
 
 ## 4. 后续兼容演进约定

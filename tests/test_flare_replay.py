@@ -41,6 +41,16 @@ class TestFlareReplay(unittest.TestCase):
         self.assertTrue(summary.optimistic_lock_rejected_stale)
         self.assertTrue(summary.shard_retraction_restored_checkpoint)
 
+    def test_600_sortie_benchmark_meets_p95_and_memory_sla(self) -> None:
+        summary = run_full_fault_replay()
+        metrics = summary.benchmark
+        self.assertEqual(metrics.records_processed, 600)
+        self.assertLessEqual(metrics.p95_ms, metrics.p95_limit_ms)
+        self.assertLessEqual(metrics.peak_kb, metrics.peak_limit_kb)
+        self.assertLessEqual(metrics.p95_ms, 50.0)
+        self.assertLessEqual(metrics.peak_kb, 1024.0)
+        self.assertTrue(metrics.sla_passed)
+
     def test_throughput_benchmark_metrics_valid(self) -> None:
         metrics = run_throughput_benchmark(loads=120, batch_size=30)
         self.assertEqual(metrics.records_processed, 120)

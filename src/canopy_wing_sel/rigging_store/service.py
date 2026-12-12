@@ -14,7 +14,7 @@ from canopy_wing_sel.wing_ranker.contracts import RankerHyperParams
 
 from .contracts import (
     BatchReceiptRecord, CheckpointRow, OptimisticLockConflict,
-    RetractionResult, SafetyRuleRow, StoreOverview,
+    RetractionResult, SafetyRuleRow, StaleBatchPayloadConflict, StoreOverview,
 )
 
 SCHEMA_SQL = (
@@ -28,7 +28,8 @@ SCHEMA_SQL = (
     "lock_version INTEGER NOT NULL UNIQUE, source_tag TEXT NOT NULL, created_at INTEGER NOT NULL);"
     "CREATE TABLE IF NOT EXISTS batch_receipts ("
     "batch_id TEXT PRIMARY KEY, payload_digest TEXT NOT NULL, rule_gen TEXT NOT NULL, "
-    "checkpoint_id INTEGER NOT NULL, response_json TEXT NOT NULL, committed_at INTEGER NOT NULL);"
+    "checkpoint_id INTEGER NOT NULL, response_json TEXT NOT NULL, committed_at INTEGER NOT NULL, "
+    "canonical_input_json TEXT NOT NULL DEFAULT '{}');"
     "CREATE TABLE IF NOT EXISTS shard_ledger ("
     "id INTEGER PRIMARY KEY AUTOINCREMENT, shard_id TEXT NOT NULL, batch_id TEXT NOT NULL, "
     "status TEXT NOT NULL, pre_checkpoint_id INTEGER NOT NULL, post_checkpoint_id INTEGER NOT NULL, "
@@ -62,6 +63,7 @@ class RiggingLedgerStore:
         now, policy, defaults = int(time.time()), GustEnvelopePolicy(), RankerHyperParams()
         with self._lock, self._conn:
             self._conn.executescript(SCHEMA_SQL)
+            self._migrate_legacy_schema()
             if self._conn.execute("SELECT COUNT(*) FROM safety_rules").fetchone()[0] == 0:
                 self._conn.execute(
                     "INSERT INTO safety_rules VALUES (?, ?, ?, ?, 1, 1, ?)",
@@ -77,6 +79,14 @@ class RiggingLedgerStore:
     def close(self) -> None:
         with self._lock:
             self._conn.close()
+
+    def _migrate_legacy_schema(self) -> None:
+        """Add columns introduced after the initial snapshot to pre-existing ledger files."""
+        receipt_cols = {row["name"] for row in self._conn.execute("PRAGMA table_info(batch_receipts)")}
+        if "canonical_input_json" not in receipt_cols:
+            self._conn.execute(
+                "ALTER TABLE batch_receipts ADD COLUMN canonical_input_json TEXT NOT NULL DEFAULT '{}'"
+            )
 
     def get_active_rule(self) -> SafetyRuleRow:
         with self._lock:
@@ -160,29 +170,47 @@ class RiggingLedgerStore:
             row = self._conn.execute("SELECT * FROM batch_receipts WHERE batch_id = ?", (batch_id,)).fetchone()
             if row is None:
                 return None
-            return BatchReceiptRecord(
-                str(row["batch_id"]), str(row["payload_digest"]), str(row["rule_gen"]),
-                int(row["checkpoint_id"]), str(row["response_json"]), int(row["committed_at"]),
-            )
+            return self._row_to_receipt(row)
+
+    def list_receipts(self) -> Tuple[BatchReceiptRecord, ...]:
+        """Return every committed receipt (including superseded rule-era leaderboards) for audit."""
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM batch_receipts ORDER BY committed_at ASC, batch_id ASC"
+            ).fetchall()
+            return tuple(self._row_to_receipt(row) for row in rows)
+
+    @staticmethod
+    def _row_to_receipt(row: sqlite3.Row) -> BatchReceiptRecord:
+        keys = row.keys()
+        return BatchReceiptRecord(
+            str(row["batch_id"]), str(row["payload_digest"]), str(row["rule_gen"]),
+            int(row["checkpoint_id"]), str(row["response_json"]), int(row["committed_at"]),
+            str(row["canonical_input_json"]) if "canonical_input_json" in keys else "{}",
+        )
 
     def commit_batch_receipt(
         self, batch_id: str, payload_digest: str, rule_gen: str, response_payload: Mapping[str, Any],
         shard_ids: Sequence[str], pre_checkpoint_id: int, post_checkpoint_id: int,
+        canonical_input: Mapping[str, Any] | None = None,
     ) -> Tuple[dict[str, Any], bool]:
         """Atomically store idempotent batch receipt and shard ledger rows."""
         now = int(time.time())
+        canonical_json = json.dumps(canonical_input or {}, sort_keys=True, ensure_ascii=False, default=str)
         with self._lock, self._conn:
             existing = self.lookup_receipt(batch_id)
             if existing is not None:
                 if existing.payload_digest != payload_digest:
-                    raise OptimisticLockConflict(f"Idempotency key '{batch_id}' reused with mismatched digest")
+                    raise StaleBatchPayloadConflict(batch_id, existing.payload_digest, payload_digest)
                 cached = json.loads(existing.response_json)
                 cached["idempotent_replay"] = True
                 return cached, True
             serialized = json.dumps(response_payload, ensure_ascii=False, sort_keys=True)
             self._conn.execute(
-                "INSERT INTO batch_receipts VALUES (?, ?, ?, ?, ?, ?)",
-                (batch_id, payload_digest, rule_gen, post_checkpoint_id, serialized, now),
+                "INSERT INTO batch_receipts "
+                "(batch_id, payload_digest, rule_gen, checkpoint_id, response_json, committed_at, canonical_input_json) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (batch_id, payload_digest, rule_gen, post_checkpoint_id, serialized, now, canonical_json),
             )
             for shard_id in sorted(set(shard_ids)):
                 self._conn.execute(

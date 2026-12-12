@@ -6,7 +6,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from typing import Any, Callable, Tuple
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 from canopy_wing_sel.pipeline import DropzoneSelectionPipeline
 from canopy_wing_sel.rigging_store.contracts import OptimisticLockConflict
@@ -18,6 +18,7 @@ REGISTERED_ROUTES: Tuple[dict[str, str], ...] = (
     {"method": "GET", "path": "/routes", "summary": "List registered HTTP endpoints"},
     {"method": "POST", "path": "/dropzone/canopies/rank", "summary": "Rank canopy micro-batch"},
     {"method": "GET", "path": "/dropzone/rigging", "summary": "Inspect persisted rigging ledger"},
+    {"method": "GET", "path": "/dropzone/receipts/{batch_id}", "summary": "Audit a stored receipt and diff rule-era leaderboards"},
     {"method": "POST", "path": "/dropzone/shards/retract", "summary": "Retract late airspace shard"},
     {"method": "POST", "path": "/dropzone/rules", "summary": "Upgrade safety rule with lock check"},
 )
@@ -76,19 +77,28 @@ class DropzoneRequestHandler(BaseHTTPRequestHandler):
             self._send_json(status, payload)
         except OptimisticLockConflict as exc:
             self._send_json(HTTPStatus.CONFLICT, {"error": "optimistic_lock_conflict", "detail": str(exc)})
-        except (ValueError, KeyError, ProfileRevisionError, RuleGenerationMismatchError) as exc:
+        except KeyError as exc:
+            self._send_json(HTTPStatus.NOT_FOUND, {"error": "not_found", "detail": str(exc)})
+        except (ValueError, ProfileRevisionError, RuleGenerationMismatchError) as exc:
             self._send_json(HTTPStatus.BAD_REQUEST, {"error": "bad_request", "detail": str(exc)})
         except Exception as exc:  # pragma: no cover - defensive fallback
             self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "internal_error", "detail": str(exc)})
 
     def do_GET(self) -> None:
-        path = urlparse(self.path).path.rstrip("/") or "/"
+        parsed_url = urlparse(self.path)
+        path = parsed_url.path.rstrip("/") or "/"
         if path == "/healthz":
             self._dispatch(lambda: (HTTPStatus.OK, self.server.pipeline.health_payload()))
         elif path == "/routes":
             self._dispatch(lambda: (HTTPStatus.OK, {"routes": list(REGISTERED_ROUTES)}))
         elif path == "/dropzone/rigging":
             self._dispatch(lambda: (HTTPStatus.OK, self.server.pipeline.get_rigging_status()))
+        elif path.startswith("/dropzone/receipts/"):
+            batch_id = path[len("/dropzone/receipts/"):].strip()
+            compare = parse_qs(parsed_url.query).get("compare_rule_gen", [None])[0]
+            self._dispatch(
+                lambda: (HTTPStatus.OK, self.server.pipeline.audit_receipt(batch_id, compare_rule_gen=compare))
+            )
         else:
             self._send_json(HTTPStatus.NOT_FOUND, {"error": "not_found", "path": path})
 

@@ -82,9 +82,18 @@ class BenchmarkMetrics:
     throughput_rps: float
     p95_ms: float
     peak_kb: float
+    p95_limit_ms: float = 50.0
+    peak_limit_kb: float = 1024.0
+
+    @property
+    def sla_passed(self) -> bool:
+        """True when P95 latency and peak memory stay within the contracted hard limits."""
+        return self.p95_ms <= self.p95_limit_ms and self.peak_kb <= self.peak_limit_kb
 
     def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
+        data = asdict(self)
+        data["sla_passed"] = self.sla_passed
+        return data
 
 
 @dataclass(frozen=True)
@@ -99,6 +108,7 @@ class FaultReplaySummary:
     rule_switch_cleared_buffer: bool
     optimistic_lock_rejected_stale: bool
     shard_retraction_restored_checkpoint: bool
+    benchmark: BenchmarkMetrics
     all_passed: bool
 
     def to_dict(self) -> dict[str, Any]:
@@ -111,5 +121,6 @@ class FaultReplaySummary:
             "rule_switch_cleared_buffer": self.rule_switch_cleared_buffer,
             "optimistic_lock_rejected_stale": self.optimistic_lock_rejected_stale,
             "shard_retraction_restored_checkpoint": self.shard_retraction_restored_checkpoint,
+            "benchmark_sla": self.benchmark.to_dict(),
             "all_passed": self.all_passed,
         }

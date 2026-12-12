@@ -211,5 +211,15 @@ def run_full_fault_replay() -> FaultReplaySummary:
     finally:
         store.close()
 
-    all_ok = all((parity.passed, reconcile.reconciled, offset_err <= 1e-12, extreme_finite, spike_tail_ok, rule_reset_ok, stale_rejected, retract_ok))
-    return FaultReplaySummary(parity, reconcile, offset_err, extreme_finite, spike_tail_ok, rule_reset_ok, stale_rejected, retract_ok, all_ok)
+    # Hard performance gate: 600 sorties must keep P95 under 50 ms and peak memory under 1 MiB.
+    benchmark = run_throughput_benchmark(loads=600, batch_size=40)
+    benchmark_ok = benchmark.sla_passed
+
+    all_ok = all((
+        parity.passed, reconcile.reconciled, offset_err <= 1e-12, extreme_finite, spike_tail_ok,
+        rule_reset_ok, stale_rejected, retract_ok, benchmark_ok,
+    ))
+    return FaultReplaySummary(
+        parity, reconcile, offset_err, extreme_finite, spike_tail_ok, rule_reset_ok,
+        stale_rejected, retract_ok, benchmark, all_ok,
+    )

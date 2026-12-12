@@ -10,6 +10,23 @@ class OptimisticLockConflict(RuntimeError):
     """Raised when an update supplies a stale lock_version against persisted state."""
 
 
+class StaleBatchPayloadConflict(OptimisticLockConflict):
+    """Raised when a batch_id is retried with a different decision-relevant payload digest.
+
+    The earlier clearance receipt is retained for audit, but the retry must not be re-accounted
+    or silently overwrite the prior verdict.
+    """
+
+    def __init__(self, batch_id: str, stored_digest: str, incoming_digest: str) -> None:
+        super().__init__(
+            f"Batch '{batch_id}' was already committed with digest {stored_digest}; "
+            f"incoming payload digest {incoming_digest} differs, so the retry is refused"
+        )
+        self.batch_id = batch_id
+        self.stored_digest = stored_digest
+        self.incoming_digest = incoming_digest
+
+
 @dataclass(frozen=True)
 class SafetyRuleRow:
     """Persisted dropzone wind safety rule generation protected by optimistic lock."""
@@ -55,6 +72,7 @@ class BatchReceiptRecord:
     checkpoint_id: int
     response_json: str
     committed_at: int
+    canonical_input_json: str = "{}"
 
 
 @dataclass(frozen=True)

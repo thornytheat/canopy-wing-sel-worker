@@ -35,8 +35,9 @@ PYTHONPATH=src python3 -m canopy_wing_sel serve --host 127.0.0.1 --port 18564 --
 
 - `GET /healthz`：健康检查与当前激活安全规则代次。
 - `GET /routes`：列出当前注册的 HTTP 端点清单。
-- `POST /dropzone/canopies/rank`：提交多空域探空与候选主伞批次，返回精排列表、安全放行裁决与幂等回执。
+- `POST /dropzone/canopies/rank`：提交多空域探空与候选主伞批次，返回精排列表、安全放行裁决与幂等回执。幂等摘要覆盖全部决策字段（含测风故障态与伞员资质）且与到达顺序无关：乱序同负载命中同一回执，改字段沿用原批次号返回 `409` 且不重复入账。
 - `GET /dropzone/rigging`：查询当前持久化规则、权重快照与近期批次/分片账本摘要。
+- `GET /dropzone/receipts/{batch_id}`：审计历史回执，判明其规则代次是否仍为现行结论，并对换版前后两榜逐 SKU 给出名次、得分与放行状态差异（只读重算，不重复入账）。
 - `POST /dropzone/shards/retract`：按空域分片编号执行迟到异常分片撤回并恢复上一有效快照。
 - `POST /dropzone/rules`：按乐观锁版本升级或登记新的安全放行规则代次。
 

@@ -120,6 +120,86 @@ class TestApiAndCli(unittest.TestCase):
         self.assertEqual(rigging["overview"]["total_receipts"], 1)
         self.assertIn("SHARD-HTTP-1", rigging["overview"]["active_shards"])
 
+    def test_rank_retry_with_changed_sensor_fault_returns_409(self) -> None:
+        payload = {
+            "batch_id": "http-conflict-01",
+            "records": [
+                {
+                    "sortie_id": "CF-1", "dropzone_code": "DZ-NORTH", "shard_id": "SHARD-CF",
+                    "slot_seq": 1, "timestamp_sec": BASE_WINDOW_START + 20, "canopy_sku": "SAB-150",
+                    "jumper_tier": "LICENSE_B", "jump_count": 210, "exit_weight_lb": 198.0,
+                    "canopy_area_sqft": 150.0, "aspect_ratio": 2.48, "surface_wind_kt": 8.0,
+                    "surface_gust_kt": 12.0, "aloft_shear_kt": 5.0, "sensor_fault": False,
+                }
+            ],
+        }
+        code1, _ = _http_json(f"{self._base}/dropzone/canopies/rank", method="POST", body=payload)
+        self.assertEqual(code1, 200)
+
+        changed = json.loads(json.dumps(payload))
+        changed["records"][0]["sensor_fault"] = True
+        code2, err = _http_json(f"{self._base}/dropzone/canopies/rank", method="POST", body=changed)
+        self.assertEqual(code2, 409)
+        self.assertEqual(err["error"], "optimistic_lock_conflict")
+
+    def test_receipt_audit_endpoint_and_404(self) -> None:
+        payload = {
+            "batch_id": "http-audit-01",
+            "records": [
+                {
+                    "sortie_id": "AU-1", "dropzone_code": "DZ-NORTH", "shard_id": "SHARD-AU",
+                    "slot_seq": 1, "timestamp_sec": BASE_WINDOW_START + 20, "canopy_sku": "NAV-260",
+                    "jumper_tier": "STUDENT", "jump_count": 10, "exit_weight_lb": 190.0,
+                    "canopy_area_sqft": 260.0, "aspect_ratio": 2.05, "surface_wind_kt": 6.0,
+                    "surface_gust_kt": 9.0, "aloft_shear_kt": 4.0,
+                }
+            ],
+        }
+        code1, created = _http_json(f"{self._base}/dropzone/canopies/rank", method="POST", body=payload)
+        self.assertEqual(code1, 200)
+
+        code2, audit = _http_json(f"{self._base}/dropzone/receipts/http-audit-01")
+        self.assertEqual(code2, 200)
+        self.assertTrue(audit["usable_as_current_release"])
+        self.assertEqual(audit["receipt_rule_gen"], created["rule_gen"])
+        self.assertIn("stored_leaderboard", audit)
+
+        code3, missing = _http_json(f"{self._base}/dropzone/receipts/no-such-batch")
+        self.assertEqual(code3, 404)
+        self.assertEqual(missing["error"], "not_found")
+
+    def test_audit_endpoint_diff_after_rule_upgrade(self) -> None:
+        payload = {
+            "batch_id": "http-audit-02",
+            "records": [
+                {
+                    "sortie_id": "AD-1", "dropzone_code": "DZ-NORTH", "shard_id": "SHARD-AD",
+                    "slot_seq": 1, "timestamp_sec": BASE_WINDOW_START + 20, "canopy_sku": "NAV-260",
+                    "jumper_tier": "STUDENT", "jump_count": 10, "exit_weight_lb": 190.0,
+                    "canopy_area_sqft": 260.0, "aspect_ratio": 2.05, "surface_wind_kt": 6.0,
+                    "surface_gust_kt": 13.0, "aloft_shear_kt": 4.0,
+                }
+            ],
+        }
+        _http_json(f"{self._base}/dropzone/canopies/rank", method="POST", body=payload)
+        _http_json(
+            f"{self._base}/dropzone/rules", method="POST",
+            body={"rule_gen": "dz-safety-2026-r2", "expected_version": 1,
+                  "student_max_gust_kt": 9.0, "licensed_max_gust_kt": 15.0, "pro_swoop_max_gust_kt": 20.0},
+        )
+        code, audit = _http_json(f"{self._base}/dropzone/receipts/http-audit-02")
+        self.assertEqual(code, 200)
+        self.assertFalse(audit["usable_as_current_release"])
+        self.assertEqual(audit["active_rule_gen"], "dz-safety-2026-r2")
+        diff = audit["leaderboard_diff"]
+        self.assertIsNotNone(diff)
+        self.assertEqual(diff["baseline_rule_gen"], "dz-safety-2026-r1")
+        self.assertEqual(diff["comparison_rule_gen"], "dz-safety-2026-r2")
+        # The tighter student ceiling changes the single candidate's clearance/score.
+        self.assertTrue(
+            any(d.get("clearance_before") != d.get("clearance_after") for d in diff["candidate_deltas"])
+        )
+
     def test_rules_upgrade_and_optimistic_lock_409(self) -> None:
         code_ok, upgraded = _http_json(
             f"{self._base}/dropzone/rules",
