@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "canopy-wing-sel"
+version = "0.4.0"
+description = "Dropzone main canopy wing-loading, wind-field micro-batch shard aggregation and ranking engine"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.scripts]
+canopy-wing-sel = "canopy_wing_sel.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

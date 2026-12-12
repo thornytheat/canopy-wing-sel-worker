@@ -1,0 +1,70 @@
+{
+  "catalog_revision": "canopy-2026.4",
+  "models": [
+    {
+      "canopy_sku": "NAV-260",
+      "family": "StudentNav",
+      "area_sqft": 260.0,
+      "aspect_ratio": 2.05,
+      "cells": 9,
+      "planform": "square",
+      "min_wl_psf": 0.65,
+      "max_wl_psf": 1.05,
+      "max_surface_gust_kt": 14.0,
+      "min_jump_tier": "STUDENT",
+      "flare_authority": 0.72
+    },
+    {
+      "canopy_sku": "SIL-190",
+      "family": "Silhouette",
+      "area_sqft": 190.0,
+      "aspect_ratio": 2.28,
+      "cells": 9,
+      "planform": "semi_tapered",
+      "min_wl_psf": 0.85,
+      "max_wl_psf": 1.35,
+      "max_surface_gust_kt": 18.0,
+      "min_jump_tier": "LICENSE_A",
+      "flare_authority": 0.81
+    },
+    {
+      "canopy_sku": "SAB-150",
+      "family": "SabreWing",
+      "area_sqft": 150.0,
+      "aspect_ratio": 2.48,
+      "cells": 9,
+      "planform": "semi_elliptical",
+      "min_wl_psf": 1.05,
+      "max_wl_psf": 1.65,
+      "max_surface_gust_kt": 22.0,
+      "min_jump_tier": "LICENSE_B",
+      "flare_authority": 0.88
+    },
+    {
+      "canopy_sku": "KAT-120",
+      "family": "KatanaSport",
+      "area_sqft": 120.0,
+      "aspect_ratio": 2.66,
+      "cells": 9,
+      "planform": "elliptical",
+      "min_wl_psf": 1.35,
+      "max_wl_psf": 2.15,
+      "max_surface_gust_kt": 25.0,
+      "min_jump_tier": "LICENSE_D",
+      "flare_authority": 0.93
+    },
+    {
+      "canopy_sku": "VLX-096",
+      "family": "VeloXBraced",
+      "area_sqft": 96.0,
+      "aspect_ratio": 2.84,
+      "cells": 21,
+      "planform": "cross_braced",
+      "min_wl_psf": 1.75,
+      "max_wl_psf": 2.75,
+      "max_surface_gust_kt": 28.0,
+      "min_jump_tier": "PRO_SWOOP",
+      "flare_authority": 0.97
+    }
+  ]
+}

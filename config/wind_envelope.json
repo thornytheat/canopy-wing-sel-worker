@@ -1,0 +1,13 @@
+{
+  "rule_gen": "dz-safety-2026-r1",
+  "student_max_gust_kt": 14.0,
+  "licensed_max_gust_kt": 24.0,
+  "pro_swoop_max_gust_kt": 28.0,
+  "anemometer_spike_delta_kt": 19.5,
+  "severe_shear_kt_per_kft": 16.0,
+  "pro_swoop_min_jumps": 500,
+  "pro_swoop_max_wl_psf": 2.75,
+  "pro_swoop_min_area_sqft": 75.0,
+  "missing_sentinels": [-999.0, -9999.0, 99999.0],
+  "default_window_sec": 300
+}

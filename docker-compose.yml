@@ -1,0 +1,16 @@
+services:
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "18564:8080"
+    environment:
+      PYTHONPATH: /app/src
+      CANOPY_DB_PATH: /app/data/rigging.sqlite3
+    volumes:
+      - canopy_rigging_data:/app/data
+    restart: unless-stopped
+
+volumes:
+  canopy_rigging_data:

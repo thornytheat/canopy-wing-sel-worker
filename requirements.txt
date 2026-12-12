@@ -1,0 +1,2 @@
+# Zero third-party dependencies: runs purely on Python 3.11 standard library.
+# No external packages need to be installed via pip or uv.
